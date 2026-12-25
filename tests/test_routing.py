@@ -28,6 +28,7 @@ from routing import (  # noqa: E402
 	RoutingPolicy,
 	normalizeAppName,
 	normalizeAppNames,
+	orderApps,
 	toggleMuted,
 )
 
@@ -62,6 +63,18 @@ class TestToggleMuted(unittest.TestCase):
 
 	def test_matchesStoredNamesRegardlessOfCase(self):
 		self.assertEqual(toggleMuted(["Game.EXE"], "game.exe"), ([], False))
+
+
+class TestOrderApps(unittest.TestCase):
+	def test_keepsRecentOrderAndPutsUnknownMutedAppsLast(self):
+		self.assertEqual(
+			orderApps(["z.exe", "a.exe", "m.exe"], frozenset({"y.exe", "a.exe", "b.exe"})),
+			["z.exe", "a.exe", "m.exe", "b.exe", "y.exe"],
+		)
+
+	def test_nothingKnown(self):
+		self.assertEqual(orderApps([], []), [])
+		self.assertEqual(orderApps([], ["b.exe", "a.exe"]), ["a.exe", "b.exe"])
 
 
 class TestRoutingPolicy(unittest.TestCase):
@@ -132,11 +145,33 @@ class TestAppRegistry(unittest.TestCase):
 		registry.noteSender("a.exe")
 		self.assertEqual(registry.lastSender, "a.exe")
 
-	def test_appsAreSorted(self):
+	def test_appsAreListedMostRecentFirst(self):
 		registry = AppRegistry()
 		for name in ("zeta.exe", "alpha.exe", "mid.exe"):
 			registry.noteSender(name)
-		self.assertEqual(registry.apps(), ["alpha.exe", "mid.exe", "zeta.exe"])
+		self.assertEqual(registry.apps(), ["mid.exe", "alpha.exe", "zeta.exe"])
+		# Using the API again moves an application back to the top.
+		registry.noteSender("zeta.exe")
+		self.assertEqual(registry.apps(), ["zeta.exe", "mid.exe", "alpha.exe"])
+
+	def test_recentOrderSurvivesARestart(self):
+		registry = AppRegistry(self.path)
+		for name in ("b.exe", "c.exe", "a.exe", "b.exe"):
+			registry.noteSender(name)
+		registry.save()
+		reloaded = AppRegistry(self.path)
+		reloaded.load()
+		self.assertEqual(reloaded.apps(), ["b.exe", "a.exe", "c.exe"])
+		reloaded.noteSender("c.exe")
+		self.assertEqual(reloaded.apps(), ["c.exe", "b.exe", "a.exe"])
+
+	def test_loadedAppsAreOlderThanThoseOfThisSession(self):
+		with open(self.path, "w", encoding="utf-8") as registryFile:
+			json.dump({"knownApps": ["x.exe", "now.exe", "y.exe", "X.EXE"]}, registryFile)
+		registry = AppRegistry(self.path)
+		registry.noteSender("now.exe")
+		registry.load()
+		self.assertEqual(registry.apps(), ["now.exe", "x.exe", "y.exe"])
 
 	def test_saveAndLoadRoundTrip(self):
 		registry = AppRegistry(self.path)
@@ -194,6 +229,17 @@ class TestAppRegistry(unittest.TestCase):
 		self.assertIsNone(registry.lastSender)
 		# A forgotten application is new again the next time it calls.
 		self.assertTrue(registry.noteSender("b.exe"))
+
+	def test_forgetEverything(self):
+		registry = AppRegistry(self.path)
+		registry.noteSender("a.exe")
+		registry.noteSender("b.exe")
+		registry.forget(registry.apps())
+		registry.save()
+		self.assertEqual(registry.apps(), [])
+		self.assertIsNone(registry.lastSender)
+		with open(self.path, encoding="utf-8") as registryFile:
+			self.assertEqual(json.load(registryFile)["knownApps"], [])
 
 	def test_forgetKeepsUnrelatedLastSender(self):
 		registry = AppRegistry()

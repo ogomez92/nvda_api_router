@@ -26,11 +26,11 @@ An "API Routing" panel in NVDA's settings lists every application that has sent 
 and unchecking one mutes its speech, and optionally its braille messages, without the application noticing:
 its calls still succeed. A single checkbox can also mute every application at once."""),
 	# version
-	addon_version="1.0.0",
+	addon_version="1.1.0",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
-	addon_changelog=_("""Initial release: mute NVDA Controller API messages per application or for all applications,
-from the API Routing settings panel or with assignable commands."""),
+	addon_changelog=_("""The applications in the API Routing settings panel are listed with the most recent one first,
+and a new button forgets all of them at once."""),
 	# Author(s)
 	addon_author="Oriol Gomez <ogomez.s92@gmail.com>",
 	# URL for the add-on documentation support

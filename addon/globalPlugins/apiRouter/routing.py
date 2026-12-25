@@ -72,6 +72,17 @@ def toggleMuted(mutedApps: Iterable[str], appName: str) -> tuple[list[str], bool
 	return sorted(muted), isMuted
 
 
+def orderApps(recentApps: Iterable[str], mutedApps: Iterable[str]) -> list[str]:
+	"""The applications to list in the settings panel, in order.
+
+	:param recentApps: Known applications, the most recent one first. This order is kept.
+	:param mutedApps: Muted applications. Those that are not known go last, sorted by name,
+		since there is no telling when they last used the API.
+	"""
+	recent = list(dict.fromkeys(recentApps))
+	return recent + sorted(set(mutedApps).difference(recent))
+
+
 @dataclass(frozen=True)
 class RoutingPolicy:
 	"""An immutable snapshot of the user's routing settings.
@@ -134,6 +145,9 @@ class AppRegistry:
 
 	Known applications persist in a JSON file, so they are listed in the settings
 	panel, and can be muted, before they send anything after NVDA restarts.
+	The file lists them from the most to the least recent one. Version 1.0.0 of the
+	add-on sorted them by name instead; such a file loads fine, and its order fixes
+	itself as applications use the API.
 	This list is kept out of NVDA's configuration on purpose: it is a record of
 	what happened, not a preference, and must not follow configuration profiles.
 	"""
@@ -144,7 +158,8 @@ class AppRegistry:
 		"""
 		self._path = path
 		self._lock = threading.Lock()
-		self._known: set[str] = set()
+		#: Used as an ordered set: the application that used the API most recently is the last one.
+		self._known: dict[str, None] = {}
 		self._lastSender: str | None = None
 
 	def load(self) -> None:
@@ -158,9 +173,13 @@ class AppRegistry:
 		with open(self._path, encoding="utf-8") as registryFile:
 			data = json.load(registryFile)
 		apps = data.get("knownApps", []) if isinstance(data, dict) else []
-		names = normalizeAppNames(app for app in apps if isinstance(app, str))
+		names = [normalizeAppName(app) for app in apps if isinstance(app, str)]
+		stored = list(dict.fromkeys(name for name in names if name))
 		with self._lock:
-			self._known.update(names)
+			# Whatever has already used the API during this session is more recent than the file.
+			current = self._known
+			self._known = {name: None for name in reversed(stored) if name not in current}
+			self._known.update(current)
 
 	def save(self) -> None:
 		"""Writes the known applications to the registry file, replacing it atomically.
@@ -169,30 +188,31 @@ class AppRegistry:
 		"""
 		if not self._path:
 			return
-		with self._lock:
-			data = {"version": _REGISTRY_FORMAT_VERSION, "knownApps": sorted(self._known)}
+		data = {"version": _REGISTRY_FORMAT_VERSION, "knownApps": self.apps()}
 		tempPath = self._path + ".tmp"
 		with open(tempPath, "w", encoding="utf-8") as registryFile:
 			json.dump(data, registryFile, indent="\t")
 		os.replace(tempPath, self._path)
 
 	def noteSender(self, appName: str) -> bool:
-		"""Records that appName just called the API.
+		"""Records that appName just called the API, making it the most recent application.
 
 		:returns: True the first time this application is seen, False afterwards.
 		"""
 		with self._lock:
 			self._lastSender = appName
-			if appName in self._known:
-				return False
-			self._known.add(appName)
-			return True
+			isNew = appName not in self._known
+			# Assigning to an existing key would keep its old position.
+			self._known.pop(appName, None)
+			self._known[appName] = None
+			return isNew
 
 	def forget(self, appNames: Iterable[str]) -> None:
 		"""Removes applications from the registry. They come back the next time they use the API."""
 		names = normalizeAppNames(appNames)
 		with self._lock:
-			self._known.difference_update(names)
+			for name in names:
+				self._known.pop(name, None)
 			if self._lastSender in names:
 				self._lastSender = None
 
@@ -203,6 +223,6 @@ class AppRegistry:
 			return self._lastSender
 
 	def apps(self) -> list[str]:
-		"""The known applications, sorted by name."""
+		"""The known applications, the one that used the API most recently first."""
 		with self._lock:
-			return sorted(self._known)
+			return list(reversed(self._known))

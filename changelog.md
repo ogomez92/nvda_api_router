@@ -1,3 +1,9 @@
+# Version 1.1.0
+
+* The API Routing panel lists the application that used the API most recently first, instead of sorting them by name. The order is kept when NVDA restarts.
+* New button in the API Routing panel to forget all applications at once.
+* Forgetting an application no longer causes errors in NVDA's log.
+
 # Version 1.0.0
 
 Initial release.
